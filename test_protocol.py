@@ -637,6 +637,60 @@ def main():
     else:
         print("SKIP inaccessible key directory (running as root, which bypasses permissions)")
 
+    # 19d. fail closed: a missing private.key is never replaced once key_data
+    # was used, and EXPECTED_PUBLIC_KEY pins the server to one key
+    def key_data_snapshot():
+        found = []
+        for root, dirs, files in os.walk("key_data"):
+            found += [os.path.join(root, n) for n in dirs + files]
+        return sorted(found)
+
+    def expect_refusal(env, error_start, what):
+        before_new = count_matches(RE_NEWKEY)
+        before_files = key_data_snapshot()
+        code = run_server_expect_exit(env=env)
+        assert code == 1, f"{what}: exit {code}"
+        assert any(l.startswith(error_start) for l in server_log_lines()), f"{what}: error line absent"
+        assert count_matches(RE_NEWKEY) == before_new, f"{what}: a new key was generated"
+        assert key_data_snapshot() == before_files, f"{what}: key_data was changed"
+
+    pub_hex = bytes(SERVER_PUBKEY).hex()
+    os.rename(key_path, key_path + ".bak")
+    try:
+        expect_refusal({}, "ERROR: key_data/server_keys/private.key is missing, but key_data was used before",
+                       "missing key with pin records present")
+        expect_refusal({"EXPECTED_PUBLIC_KEY": pub_hex}, "ERROR: key_data/server_keys/private.key is missing, but EXPECTED_PUBLIC_KEY is set",
+                       "missing key with EXPECTED_PUBLIC_KEY")
+    finally:
+        os.rename(key_path + ".bak", key_path)
+
+    other = bytearray(os.urandom(32))
+    wally.ec_private_key_verify(other)
+    other_pub = bytes(wally.ec_public_key_from_private_key(other)).hex()
+    expect_refusal({"EXPECTED_PUBLIC_KEY": other_pub}, "ERROR: private.key does not belong to EXPECTED_PUBLIC_KEY",
+                   "key that does not match EXPECTED_PUBLIC_KEY")
+    for bad in ("hello", "04" + "ab" * 32, pub_hex[:-2]):
+        expect_refusal({"EXPECTED_PUBLIC_KEY": bad}, "ERROR: EXPECTED_PUBLIC_KEY must be 66 hex characters",
+                       f"malformed EXPECTED_PUBLIC_KEY {bad!r}")
+
+    # an emptied key_data looks like a first start: only EXPECTED_PUBLIC_KEY
+    # can tell the difference, and then nothing may be created
+    os.rename("key_data", "key_data.bak")
+    try:
+        os.mkdir("key_data")
+        expect_refusal({"EXPECTED_PUBLIC_KEY": pub_hex.upper()}, "ERROR: key_data/server_keys/private.key is missing, but EXPECTED_PUBLIC_KEY is set",
+                       "empty key_data with EXPECTED_PUBLIC_KEY")
+        assert os.listdir("key_data") == [], "something was created in the empty key_data"
+        os.rmdir("key_data")
+    finally:
+        os.rename("key_data.bak", "key_data")
+
+    start_server(env={"EXPECTED_PUBLIC_KEY": " " + pub_hex.upper() + " "})
+    assert event_groups(RE_PUBKEY)[-1] == pub_hex, "server key changed"
+    stop_server()
+    assert count_matches(RE_NEWKEY) == 1, "key regenerated"
+    print("PASS a missing or different key stops the server instead of being replaced")
+
     # 20. pin file limit: new wallets are refused once it is reached, known
     # wallets keep working
     start_server(env={"MAX_PIN_FILES": "1"})
