@@ -23,6 +23,7 @@ This is a hardened fork of [Filiprogrammer/SimpleJadePinServer](https://github.c
 - `ThreadingHTTPServer` with a 30 s socket timeout and a request-size cap, so a stalled client cannot block unlocks. A global lock keeps all PIN state operations serialized; POST responses carry `Content-Length` and are sent outside the lock.
 - Cross-site request hardening: POSTs with a foreign `Origin` header are refused (403). Same-origin browsers and origin-less clients (curl, Blockstream Green, monitoring) are unaffected; extra origins can be allowed via the `ALLOWED_ORIGINS` environment variable.
 - In TLS mode the handshake runs in the per-connection thread under the socket timeout (`REQUEST_TIMEOUT`, default 30 s). Previously it ran in the accept loop, where a single client that connected and then stayed silent blocked every other client.
+- A new static server key is only ever generated on a true first start (no `key_data/`, or an empty one). If `private.key` is missing from a `key_data/` that was used before (pin records or `public.key` present), the server stops with an error instead of silently generating a new key that no paired Jade can use. Optionally, `EXPECTED_PUBLIC_KEY` pins the server to its key (see below).
 - Key files are checked at start-up: a `private.key` that is not a valid key (empty, truncated) stops the server instead of being replaced; permissions that let other users read it are tightened and reported; a `public.key` that does not belong to the private key is reported. Pin files are written with mode `0600` (existing ones on their next rewrite) and a newly created pins directory with `0700`.
 - The number of stored pin files is capped (`MAX_PIN_FILES`, default 1000), so a client that can reach the port cannot fill the disk with pin records. Wallets that already have a record are never affected by the cap. If the cap is ever reached, new wallets are refused until pin files are removed from `key_data/pins/` — each file is named after its wallet, and the first eight characters are the wallet id shown in the `New pin stored [wallet …]` log lines, so the records to keep can be told apart from the rest.
 - Every log line is written in one piece under a lock to standard output — the server's event lines and the access lines of the HTTP library alike. Access lines start with the client address and are cut to a fixed length. Lines of concurrent requests therefore cannot run into each other, and an event line cannot be hidden from a log watcher by flooding the server with other requests.
@@ -89,6 +90,10 @@ cd ..
 
 > [!IMPORTANT]
 > Back up `key_data/` (the static server key and the pin records). Losing the server key means the Jade can only be recovered with the seed phrase.
+
+### Pinning the server key (optional)
+
+After the first start, copy the public key from the `Static server public key: …` log line and set it as the environment variable `EXPECTED_PUBLIC_KEY` (66 hex characters, e.g. in `docker-compose.yml`). From then on the server refuses to start if `private.key` is missing or is a different key, and it never generates a new one. This also covers the one case the server cannot detect by itself: a `key_data/` that was emptied or replaced by an empty folder, which otherwise looks like a first start. Restore `key_data/` from your backup when this happens.
 
 ## Pointing the Jade to the pin server
 
@@ -170,7 +175,7 @@ This can be dismissed by clicking "Advanced", enabling "Don't ask me again for t
 
 ## Testing
 
-`test_protocol.py` is an end-to-end suite (37 checks; one of them needs a non-root user and is skipped otherwise, e.g. in the Docker image) that plays the client half of the blind-oracle protocol with the same wally primitives: set/get roundtrip, replay rejection (including after failed attempts), wrong-PIN counter and reset, two wrong attempts do not wipe, three-strikes wipe, wallet isolation, blind semantics after the wipe and for unknown wallets, restart persistence without key regeneration, corrupt-pin-file handling, origin checks, malformed and oversized requests, the exact format of the security event lines and their resistance to log injection, the start-up checks (missing key or pins directory, loose permissions, key mismatch, invalid key, unusable settings or certificate), the pin file limit, intact event lines under concurrent load, the security headers and asset handling, and TLS mode with silent and non-TLS clients.
+`test_protocol.py` is an end-to-end suite (38 checks; one of them needs a non-root user and is skipped otherwise, e.g. in the Docker image) that plays the client half of the blind-oracle protocol with the same wally primitives: set/get roundtrip, replay rejection (including after failed attempts), wrong-PIN counter and reset, two wrong attempts do not wipe, three-strikes wipe, wallet isolation, blind semantics after the wipe and for unknown wallets, restart persistence without key regeneration, corrupt-pin-file handling, origin checks, malformed and oversized requests, the exact format of the security event lines and their resistance to log injection, the start-up checks (missing key or pins directory, a missing or different key that must not be replaced, `EXPECTED_PUBLIC_KEY`, loose permissions, key mismatch, invalid key, unusable settings or certificate), the pin file limit, intact event lines under concurrent load, the security headers and asset handling, and TLS mode with silent and non-TLS clients.
 
 Run it against a throwaway container — never against real `key_data`:
 

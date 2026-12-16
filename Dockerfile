@@ -1,8 +1,8 @@
 # Python base image, pinned by digest so a rebuild always starts from the
-# same, known image (python:3.12-alpine as of 2026-11-12). To pick up newer
+# same, known image (python:3.12-alpine as of 2026-12-16). To pick up newer
 # Python/Alpine fixes, look up the current digest of the tag and replace it:
 #   docker pull python:3.12-alpine && docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-alpine
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM python:3.12-alpine@sha256:94167f61bd1ac946d05c1693f3ac2bc0eacfd9258d37ed021766acb6fb7893b8
 
 # Set the working directory
 WORKDIR /app

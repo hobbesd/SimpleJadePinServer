@@ -586,10 +586,56 @@ def generate_private_key():
 
     return private_key
 
+def key_data_is_unused():
+    # True only for a key_data folder that was never used: it does not exist
+    # yet, is empty, or holds nothing but an empty server_keys folder. Any
+    # other content (pin records, public.key, stray files) means this
+    # installation was used before.
+    key_data_path = os.path.dirname(server_keys_path)
+
+    if not os.path.exists(key_data_path):
+        return True
+
+    for entry in os.scandir(key_data_path):
+        if entry.name == os.path.basename(server_keys_path) and entry.is_dir(follow_symlinks=False):
+            if any(True for _ in os.scandir(entry.path)):
+                return False
+            continue
+
+        return False
+
+    return True
+
 def get_static_server_key_pair():
-    os.makedirs(server_keys_path, exist_ok=True)
     private_key_path = server_keys_path + "/private.key"
     public_key_path = server_keys_path + "/public.key"
+
+    # Optional: the public key this oracle must have (66 hex characters), set
+    # by the owner after the first start. When set, the server only ever runs
+    # with exactly that key: it never generates one, and a different key
+    # stops it.
+    expected_public_key = os.environ.get("EXPECTED_PUBLIC_KEY", "").strip().lower()
+
+    if expected_public_key and not re.fullmatch(r"0[23][0-9a-f]{64}", expected_public_key):
+        log("ERROR: EXPECTED_PUBLIC_KEY must be 66 hex characters starting with 02 or 03.")
+        sys.exit(1)
+
+    if not os.path.isfile(private_key_path):
+        # Fail closed: a new key is generated only on a true first start. A
+        # missing key on an installation that was used before means key_data
+        # was lost or not restored, and a new key would silently break every
+        # Jade paired with this oracle.
+        if expected_public_key:
+            log("ERROR: " + private_key_path + " is missing, but EXPECTED_PUBLIC_KEY is set. "
+                "Restore key_data from your backup; the server will not create a new key.")
+            sys.exit(1)
+
+        if not key_data_is_unused():
+            log("ERROR: " + private_key_path + " is missing, but key_data was used before. "
+                "Restore key_data from your backup; the server will not create a new key.")
+            sys.exit(1)
+
+    os.makedirs(server_keys_path, mode=0o700, exist_ok=True)
 
     if os.path.isfile(private_key_path):
         with open(private_key_path, "rb") as f:
@@ -629,6 +675,11 @@ def get_static_server_key_pair():
               "key_data is missing or not mounted!")
 
     public_key = wally.ec_public_key_from_private_key(private_key)
+
+    if expected_public_key and bytes2hex(public_key) != expected_public_key:
+        log("ERROR: private.key does not belong to EXPECTED_PUBLIC_KEY. "
+            "Restore the right key_data backup; the server will not start with a different key.")
+        sys.exit(1)
 
     # public.key is derived data, kept for convenience (USB/BLE setup reads
     # it). It is only written when missing or wrong; a mismatch is reported

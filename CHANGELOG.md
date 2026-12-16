@@ -4,6 +4,20 @@ All notable changes to this fork. The upstream project is
 [Filiprogrammer/SimpleJadePinServer](https://github.com/Filiprogrammer/SimpleJadePinServer);
 this changelog only covers the fork's modifications on top of it.
 
+## Unreleased
+
+### Server
+
+- A missing `private.key` is no longer replaced by a new key when
+  `key_data/` was used before (pin records or `public.key` present): the
+  server stops with an error and asks for the backup. Previously it
+  generated a new key, which silently breaks every Jade paired with the
+  oracle. A first start (no or empty `key_data/`) is unchanged.
+- New optional environment variable `EXPECTED_PUBLIC_KEY`: when set, the
+  server only starts with exactly that key and never generates one, which
+  also catches an emptied `key_data/`.
+- `test_protocol.py` checks both (38 checks).
+
 ## 2026-11-19
 
 ### Server
